@@ -12,11 +12,11 @@ spec:
   replicas: 1
   selector:
     matchLabels:
-      app: ${{ values.component_id }}
+      backstage-name: ${{ values.component_id }}
   template:
     metadata:
       labels:
-        app: ${{ values.component_id }}
+        backstage-name: ${{ values.component_id }}
         backstage.io/kubernetes-id: ${{ values.component_id }}
     spec:
       containers:
