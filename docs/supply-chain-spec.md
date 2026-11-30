@@ -46,7 +46,6 @@ Because Chains' signing is async relative to the next task starting, the Policy 
 
 ### Still to be decided (tracked in other tickets)
 
-- RHACS task selection & thresholds — [#8](https://github.com/rishabhsvats/devspaces-pipeline-examples-rhdh/issues/8)
 - SBOM generation mechanism & format — [#9](https://github.com/rishabhsvats/devspaces-pipeline-examples-rhdh/issues/9)
 - `catalog-info.yaml` supply-chain visibility — [#10](https://github.com/rishabhsvats/devspaces-pipeline-examples-rhdh/issues/10)
 - `template.yaml` per-pillar toggles & Secret-name parameters — [#11](https://github.com/rishabhsvats/devspaces-pipeline-examples-rhdh/issues/11)
@@ -102,3 +101,21 @@ ec validate image \
 ### Output surfacing deferred to the visibility ticket
 
 The only structured Tekton result available is a short pass/fail `TEST_OUTPUT`-equivalent; the full violations/successes report exists only in step logs, with no separate structured result. This ticket leaves "is that enough, or do we also write `--output json` to a workspace file for `catalog-info.yaml` to link" to [#10](https://github.com/rishabhsvats/devspaces-pipeline-examples-rhdh/issues/10), once that ticket knows what's worth surfacing.
+
+## RHACS Vulnerability Gate (task selection & thresholds)
+
+Resolved by: [Decide: RHACS task selection and enforcement thresholds (#8)](https://github.com/rishabhsvats/devspaces-pipeline-examples-rhdh/issues/8)
+
+### Two RHACS tasks, two different jobs
+
+The Vulnerability Gate branch runs **`rhacs-image-scan`** first (full CVE/CVSS report, no pass/fail signal — captured as a logged evidence artifact, and a candidate input for `catalog-info.yaml` visibility later), then **`rhacs-image-check`** as the actual gate (runs `roxctl image check`; fails the TaskRun — and therefore, via the DAG from the task-ordering ticket, blocks `update-deployment` — on an enforced build-time policy violation).
+
+`rhacs-deployment-check` is **not used**: it checks a Kubernetes deployment manifest rather than image content, and running it against `manifests/deployment.yaml` at build time wouldn't reflect the actual post-GitOps-sync deployed state anyway — it isn't a meaningful build-time gate for this pipeline. (A manifest/config-hardening check could be a legitimate *post-deploy* concern someday, but that's a different effort, not this spec's.)
+
+### Severity thresholds and registry integration are reader-side prerequisites, not pipeline config
+
+`rhacs-image-check` has no severity-threshold parameter — enforcement policy lives in RHACS Central's own build-time policy configuration. Likewise, RHACS Central needs a registry integration configured per registry (docker.io/quay.io/ghcr.io are all existing `template.yaml` options) before it can scan an image at all, independent of which the reader picks. Both are documented BYO-prerequisite checklist items (alongside RHTAS/RHACS installation itself), not `template.yaml` parameters — see [ADR-0006](./adr/0006-rhacs-thresholds-are-central-prerequisite-not-param.md).
+
+### Fail-open mechanics deferred
+
+How the Vulnerability Gate's fail-open mode (the documented onboarding exception from [ADR-0002](./adr/0002-fail-closed-gates-by-default.md)) is actually implemented — e.g. a `template.yaml` parameter that conditionally swallows `rhacs-image-check`'s non-zero exit — is left to the `template.yaml` toggle ticket ([#11](https://github.com/rishabhsvats/devspaces-pipeline-examples-rhdh/issues/11)).

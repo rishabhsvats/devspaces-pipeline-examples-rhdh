@@ -1,0 +1,3 @@
+# RHACS severity thresholds and registry integration are documented prerequisites, not `template.yaml` parameters
+
+The Vulnerability Gate's `rhacs-image-check` task has no severity-threshold param of its own — build-time policy severity gating is configured in RHACS Central, and registry scanning requires a per-registry integration configured in Central regardless of which image registry the template user picks. We chose to document both as BYO-prerequisite checklist items (alongside RHTAS/RHACS installation itself) rather than exposing `template.yaml` parameters for them: a parameter with nothing in the generated pipeline to bind to would be misleading busywork, not a real configuration point.
