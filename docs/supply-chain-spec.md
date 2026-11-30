@@ -147,3 +147,29 @@ cosign attest --predicate sbom.spdx.json --type spdxjson $(params.image-url)@$(t
 ```
 
 using the pipeline's keyless RHTAS identity — the same Fulcio/Rekor/TUF config Tekton Chains uses (per [docs/supply-chain-spec.md#tekton-chains-is-cluster-level-config-not-a-dag-node](#tekton-chains-is-cluster-level-config-not-a-dag-node)), not `cosign attach sbom` (deprecated by Sigstore). This is the attestation the Policy Gate's `sbom_spdx` rule family checks for (see the Conforma addendum above). The CycloneDX file remains a workspace/log artifact, generated but not independently attested — see [ADR-0007](./adr/0007-attest-only-spdx-sbom.md).
+
+## `catalog-info.yaml` supply-chain visibility
+
+Resolved by: [Decide: catalog-info.yaml supply-chain visibility annotations/links (#10)](https://github.com/rishabhsvats/devspaces-pipeline-examples-rhdh/issues/10)
+
+### Coarse launch-point links, not live per-run status
+
+`catalog-info.yaml`/`template.yaml` are static, scaffold-time artifacts — none of them can deep-link into a specific build's signature, SBOM, or gate result, since the image digest doesn't exist until the pipeline runs, and live per-run status would require a new Backstage plugin (out of scope for this effort). See [ADR-0008](./adr/0008-catalog-visibility-is-launch-points-not-live-status.md).
+
+No new `catalog-info.yaml` annotations are added — the per-pillar `template.yaml` toggles (see "`template.yaml` toggles" below) are already the single source of truth for what's enabled, and an annotation nothing reads would be inert clutter.
+
+### Two new gated output links, plus one documentation link
+
+Added to `template.yaml`'s `output.links`, alongside the existing `Repository`/`Open in catalog`/`ArgoCD Application`/`Tekton Pipelines`/`OpenShift Dev Spaces` links:
+
+- **`RHACS Central`** — links to the reader-supplied `rox_central_endpoint` (a landing page the reader can search by image name/digest themselves), shown only when the Vulnerability Gate's toggle is enabled.
+- **`RHTAS Transparency Log`** — links to the reader-supplied Rekor UI endpoint, shown only when the signing toggle is enabled. Same "go look here, scoped to your instance" pattern as the existing `ArgoCD Application`/`Tekton Pipelines` links — not a promise of a deep link to one specific run.
+- **`Software Supply Chain`** — a static link to this repo's `docs/supply-chain-spec.md`, mirroring the existing `Documentation` link's pattern (which points at the developers.redhat.com articles, not this spec).
+
+### Gate pass/fail relies on the existing Tekton Pipelines link
+
+`policy-gate`, `vulnerability-gate`, `generate-sbom`, and `cosign-attest-sbom` TaskRun status/logs are all visible via the already-existing `Tekton Pipelines` output link — no new link is added just to expose pass/fail, since it's already one click from where a reader already lands.
+
+### Signature/SBOM verification stays a CLI operation, documented not linked
+
+There is no feasible static link to a specific build's signature or SBOM attestation (both are digest-scoped, and the digest doesn't exist at scaffold time). Verifying either stays a `cosign verify`/`cosign verify-attestation` invocation, to be documented in the repo's README/prerequisites rather than surfaced as a catalog link.
