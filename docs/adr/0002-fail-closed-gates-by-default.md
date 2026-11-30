@@ -1,0 +1,3 @@
+# Policy Gate and Vulnerability Gate are fail-closed by default
+
+The Policy Gate (Conforma) and Vulnerability Gate (RHACS) could either block the pipeline on failure (fail-closed) or just report findings while deployment proceeds anyway (fail-open). We chose fail-closed as the default: an unenforced gate is a dashboard, not a supply-chain security control, and that enforcement is the actual value proposition of adding these pillars. Fail-open remains available as a documented, explicit toggle per pillar for readers who are still onboarding RHTAS/RHACS and don't yet want deployments blocked — but it is never the shipped default.

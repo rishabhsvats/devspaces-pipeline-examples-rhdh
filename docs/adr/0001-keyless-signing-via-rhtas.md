@@ -1,0 +1,3 @@
+# Use keyless signing via RHTAS/Fulcio/Rekor, not a static cosign key pair
+
+Tekton Chains can sign images either with a static cosign key pair (stored as a cluster Secret) or keylessly via RHTAS's Fulcio (short-lived cert issuance) and Rekor (transparency log). We chose keyless: it removes a "generate and safely store a long-lived signing key" prerequisite from the reader's plate, and it's the approach RHTAS is actually built and positioned around. The trade-off is a harder dependency on having RHTAS installed and trusted in-cluster, rather than a portable key file — acceptable given RHTAS is already a **Bring-your-own-instance (BYO) prerequisite** for this pipeline.
