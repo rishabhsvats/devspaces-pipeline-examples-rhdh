@@ -82,6 +82,8 @@ spec:
 
 Rule families kept: `attestation_type.*` (the actual point of this gate — signature + provenance presence) and `slsa_source_version_controlled.*` (git material provenance, satisfied automatically since `build-go`/`build-image` clone from git).
 
+> **Addendum (from [#9](https://github.com/rishabhsvats/devspaces-pipeline-examples-rhdh/issues/9)'s SBOM research, not known when this ticket closed)**: also keep the `sbom_spdx` rule family, with its `signing_identities.sbom` entry configured to the same RHTAS keyless identity used for the SPDX SBOM attestation (see "SBOM generation" below). This is the concrete mechanism for the "SBOM attestation present" check this ticket's original framing wanted but couldn't yet specify.
+
 ### Invocation uses keyless verification pointed at RHTAS
 
 ```
@@ -119,3 +121,29 @@ The Vulnerability Gate branch runs **`rhacs-image-scan`** first (full CVE/CVSS r
 ### Fail-open mechanics deferred
 
 How the Vulnerability Gate's fail-open mode (the documented onboarding exception from [ADR-0002](./adr/0002-fail-closed-gates-by-default.md)) is actually implemented — e.g. a `template.yaml` parameter that conditionally swallows `rhacs-image-check`'s non-zero exit — is left to the `template.yaml` toggle ticket ([#11](https://github.com/rishabhsvats/devspaces-pipeline-examples-rhdh/issues/11)).
+
+## SBOM generation (mechanism & format)
+
+Resolved by: [Decide: SBOM generation mechanism and format (#9)](https://github.com/rishabhsvats/devspaces-pipeline-examples-rhdh/issues/9)
+
+### Standalone `generate-sbom` taskSpec, not a vendored catalog Task
+
+`generate-sbom` runs `runAfter: [build-image]` as a small inline `taskSpec` invoking the official `anchore/syft` image directly against the image built by the forked `build-image` task (by `IMAGE_URL`/`IMAGE_DIGEST` results, per [#6](https://github.com/rishabhsvats/devspaces-pipeline-examples-rhdh/issues/6)) — not a vendored `tektoncd/catalog` Task resource (the Tekton Hub version is deprecated) and not forked further into `build-image` itself. This matches the inline-`taskSpec` house style this pipeline already uses for `build-go`/`update-deployment`/`build-image`.
+
+```
+syft $(params.image-url)@$(tasks.build-image.results.IMAGE_DIGEST) \
+  -o spdx-json=sbom.spdx.json \
+  -o cyclonedx-json=sbom.cdx.json
+```
+
+Both formats are generated in one invocation (near-zero extra cost, no reason to foreclose either), persisted to the shared workspace.
+
+### Only the SPDX SBOM is attested
+
+A `cosign-attest-sbom` step (same task or a follow-on, `runAfter: [generate-sbom]`) runs:
+
+```
+cosign attest --predicate sbom.spdx.json --type spdxjson $(params.image-url)@$(tasks.build-image.results.IMAGE_DIGEST)
+```
+
+using the pipeline's keyless RHTAS identity — the same Fulcio/Rekor/TUF config Tekton Chains uses (per [docs/supply-chain-spec.md#tekton-chains-is-cluster-level-config-not-a-dag-node](#tekton-chains-is-cluster-level-config-not-a-dag-node)), not `cosign attach sbom` (deprecated by Sigstore). This is the attestation the Policy Gate's `sbom_spdx` rule family checks for (see the Conforma addendum above). The CycloneDX file remains a workspace/log artifact, generated but not independently attested — see [ADR-0007](./adr/0007-attest-only-spdx-sbom.md).

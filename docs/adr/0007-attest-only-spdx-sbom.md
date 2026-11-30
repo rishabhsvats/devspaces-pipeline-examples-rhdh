@@ -1,0 +1,3 @@
+# Generate both SBOM formats, but attest only SPDX
+
+`syft` generates both SPDX and CycloneDX from the built image at near-zero extra cost, and Conforma has first-class policy support for either. We chose to `cosign attest` only the SPDX output as the canonical, policy-checked SBOM attestation (feeding the Policy Gate's `sbom_spdx` rule family, see ADR-0005's addendum in `docs/supply-chain-spec.md`), and leave the CycloneDX file as a workspace/log artifact rather than also attesting it. Attesting a second format that nothing currently validates would double Rekor entries and attestation-verification surface for no present benefit; CycloneDX stays available to generate/attest later if a consumer for it appears.
