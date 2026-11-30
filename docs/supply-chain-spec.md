@@ -46,8 +46,59 @@ Because Chains' signing is async relative to the next task starting, the Policy 
 
 ### Still to be decided (tracked in other tickets)
 
-- Conforma policy bundle content & hosting — [#7](https://github.com/rishabhsvats/devspaces-pipeline-examples-rhdh/issues/7)
 - RHACS task selection & thresholds — [#8](https://github.com/rishabhsvats/devspaces-pipeline-examples-rhdh/issues/8)
 - SBOM generation mechanism & format — [#9](https://github.com/rishabhsvats/devspaces-pipeline-examples-rhdh/issues/9)
 - `catalog-info.yaml` supply-chain visibility — [#10](https://github.com/rishabhsvats/devspaces-pipeline-examples-rhdh/issues/10)
 - `template.yaml` per-pillar toggles & Secret-name parameters — [#11](https://github.com/rishabhsvats/devspaces-pipeline-examples-rhdh/issues/11)
+
+## Conforma policy bundle (content & hosting)
+
+Resolved by: [Decide: Conforma policy bundle content and hosting (#7)](https://github.com/rishabhsvats/devspaces-pipeline-examples-rhdh/issues/7)
+
+### Point at upstream Conforma policy, trimmed — don't vendor rego rules
+
+The Policy Gate reads a thin, repo-local `EnterpriseContractPolicy`-shaped config (e.g. `policy/enterprise-contract-policy.yaml`) whose `sources[]` point at `conforma/policy`/`conforma/config` pinned to a specific commit, rather than a forked copy of the rego rules themselves. See [ADR-0005](./adr/0005-conforma-policy-points-upstream-trimmed.md). Illustrative shape:
+
+```yaml
+apiVersion: appstudio.redhat.com/v1alpha1
+kind: EnterpriseContractPolicy
+metadata:
+  name: devspaces-golden-path-policy
+spec:
+  sources:
+    - name: policies
+      policy:
+        - git::github.com/conforma/policy.git//policy/lib?ref=<pinned-commit>
+        - git::github.com/conforma/policy.git//policy/release?ref=<pinned-commit>
+      data:
+        - git::github.com/conforma/policy.git//data?ref=<pinned-commit>
+      config:
+        exclude:
+          - cve          # RHACS's rhacs-image-check is the Vulnerability Gate; EC's cve.* rules
+                          # only read CVE results already embedded in a provenance attestation,
+                          # which this pipeline never populates — including it is a guaranteed fail.
+          - trusted_task  # validates against Konflux's Trusted Task registry; not applicable
+                          # to a plain OpenShift Pipelines build.
+```
+
+Rule families kept: `attestation_type.*` (the actual point of this gate — signature + provenance presence) and `slsa_source_version_controlled.*` (git material provenance, satisfied automatically since `build-go`/`build-image` clone from git).
+
+### Invocation uses keyless verification pointed at RHTAS
+
+```
+ec validate image \
+  --image $(params.image-url):$(params.git-revision) \
+  --policy policy/enterprise-contract-policy.yaml \
+  --certificate-identity '<cluster-specific — pipeline's keyless signing identity>' \
+  --certificate-oidc-issuer '<cluster-specific — cluster OIDC issuer>' \
+  --rekor-url '<in-cluster RHTAS Rekor route>' \
+  --tuf-mirror '<in-cluster RHTAS TUF route>' \
+  --strict=true \
+  --output text
+```
+
+`--public-key` is not used — keyless verification (`--certificate-identity`/`--certificate-oidc-issuer`) matches RHTAS keyless signing ([ADR-0001](./adr/0001-keyless-signing-via-rhtas.md)), avoiding a second, key-based trust story just for policy verification. All four of `--certificate-identity`, `--certificate-oidc-issuer`, `--rekor-url`, and `--tuf-mirror` are cluster-specific values the reader supplies (same BYO-prerequisite model as RHTAS/RHACS elsewhere in this spec) — how they're threaded into the generated pipeline is decided by the `template.yaml` toggle/Secret-reference ticket (#11).
+
+### Output surfacing deferred to the visibility ticket
+
+The only structured Tekton result available is a short pass/fail `TEST_OUTPUT`-equivalent; the full violations/successes report exists only in step logs, with no separate structured result. This ticket leaves "is that enough, or do we also write `--output json` to a workspace file for `catalog-info.yaml` to link" to [#10](https://github.com/rishabhsvats/devspaces-pipeline-examples-rhdh/issues/10), once that ticket knows what's worth surfacing.
