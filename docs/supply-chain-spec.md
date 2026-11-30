@@ -2,7 +2,7 @@
 
 This spec defines how the RHADS software-supply-chain pillars — signing (RHTAS/Tekton Chains), SBOM + provenance attestation, a Conforma Policy Gate, and an RHACS Vulnerability Gate — plug into this repo's existing golden-path pipeline (`template.yaml`, `.tekton/push.yaml`, `skeleton/manifests`, `catalog-info.yaml`). See `GLOSSARY.md` for terminology (Pillar, Signature, Attestation, Provenance, SBOM, Gate, fail-closed/fail-open, BYO prerequisite) and `docs/adr/` for the standing decisions behind it.
 
-Sections are added here as each planning ticket on [the map](https://github.com/rishabhsvats/devspaces-pipeline-examples-rhdh/issues/1) resolves; this doc is not yet complete.
+All planning tickets on [the map](https://github.com/rishabhsvats/devspaces-pipeline-examples-rhdh/issues/1) are resolved; this doc reflects the complete design. See "Prerequisites and narrative structure" at the end for how the pieces fit together end to end.
 
 ## Pipeline architecture (task ordering & wiring)
 
@@ -163,7 +163,7 @@ No new `catalog-info.yaml` annotations are added — the per-pillar `template.ya
 Added to `template.yaml`'s `output.links`, alongside the existing `Repository`/`Open in catalog`/`ArgoCD Application`/`Tekton Pipelines`/`OpenShift Dev Spaces` links:
 
 - **`RHACS Central`** — links to the reader-supplied `rox_central_endpoint` (a landing page the reader can search by image name/digest themselves), shown only when the Vulnerability Gate's toggle is enabled.
-- **`RHTAS Transparency Log`** — links to the reader-supplied Rekor UI endpoint, shown only when the signing toggle is enabled. Same "go look here, scoped to your instance" pattern as the existing `ArgoCD Application`/`Tekton Pipelines` links — not a promise of a deep link to one specific run.
+- **`RHTAS Transparency Log`** — links to the reader-supplied `rhtas_rekor_url` (see "`template.yaml` toggles & parameters" below — there is no standalone signing toggle, so this link is shown whenever `enable_policy_gate` is true, since that's the pillar that actually consumes the Rekor route). Same "go look here, scoped to your instance" pattern as the existing `ArgoCD Application`/`Tekton Pipelines` links — not a promise of a deep link to one specific run.
 - **`Software Supply Chain`** — a static link to this repo's `docs/supply-chain-spec.md`, mirroring the existing `Documentation` link's pattern (which points at the developers.redhat.com articles, not this spec).
 
 ### Gate pass/fail relies on the existing Tekton Pipelines link
@@ -173,3 +173,89 @@ Added to `template.yaml`'s `output.links`, alongside the existing `Repository`/`
 ### Signature/SBOM verification stays a CLI operation, documented not linked
 
 There is no feasible static link to a specific build's signature or SBOM attestation (both are digest-scoped, and the digest doesn't exist at scaffold time). Verifying either stays a `cosign verify`/`cosign verify-attestation` invocation, to be documented in the repo's README/prerequisites rather than surfaced as a catalog link.
+
+## `template.yaml` toggles & parameters
+
+Resolved by: [Decide: template.yaml per-pillar toggle and Secret-name parameter design (#11)](https://github.com/rishabhsvats/devspaces-pipeline-examples-rhdh/issues/11)
+
+### No toggle for signing
+
+Signing/provenance stays unconditional: the forked `build-image` taskSpec's `IMAGE_URL`/`IMAGE_DIGEST` results are always present. Whether Tekton Chains actually signs/attests is entirely a cluster-level decision this pipeline can't control, so a toggle over it would be misleading — see [ADR-0009](./adr/0009-pillar-toggles-are-scaffold-time-with-separate-enforcement.md).
+
+### Presence toggles are scaffold-time, not runtime
+
+`enable_sbom`, `enable_policy_gate`, and `enable_vuln_scan` (all boolean, default `true`) control whether `template.yaml`'s `fetch:template` step includes the corresponding task blocks in the generated `.tekton/push.yaml` **at scaffold time** — a disabled pillar produces a pipeline that doesn't mention the gate at all, not one that runs and no-ops.
+
+### Enforcement is a separate enum per gate
+
+`policy_gate_enforcement` and `vuln_scan_enforcement` (each `fail-closed` (default, per [ADR-0002](./adr/0002-fail-closed-gates-by-default.md)) or `fail-open`) are independent of the presence toggles above. SBOM generation has no enforcement knob of its own — an SBOM-presence failure is caught by the Policy Gate's `sbom_spdx` rule, already covered by `policy_gate_enforcement`.
+
+### New parameter section: "Configure Software Supply Chain Security"
+
+Mirrors the existing "Configure ArgoCD" section's pattern of booleans living beside the config they govern:
+
+```yaml
+- title: Configure Software Supply Chain Security
+  properties:
+    enable_sbom:
+      title: Generate and Attest SBOM
+      type: boolean
+      default: true
+    enable_policy_gate:
+      title: Enable Conforma Policy Gate
+      type: boolean
+      default: true
+    policy_gate_enforcement:
+      title: Policy Gate Enforcement
+      type: string
+      enum: [fail-closed, fail-open]
+      default: fail-closed
+    rhtas_rekor_url:
+      title: RHTAS Rekor URL
+      type: string
+      description: In-cluster RHTAS Rekor route (BYO prerequisite)
+    rhtas_tuf_mirror_url:
+      title: RHTAS TUF Mirror URL
+      type: string
+      description: In-cluster RHTAS TUF route (BYO prerequisite)
+    cosign_certificate_oidc_issuer:
+      title: Cosign Certificate OIDC Issuer
+      type: string
+      description: Cluster OIDC issuer used for keyless signing identity
+    cosign_certificate_identity:
+      title: Cosign Certificate Identity
+      type: string
+      description: Expected keyless signing identity pattern
+    enable_vuln_scan:
+      title: Enable RHACS Vulnerability Gate
+      type: boolean
+      default: true
+    vuln_scan_enforcement:
+      title: Vulnerability Gate Enforcement
+      type: string
+      enum: [fail-closed, fail-open]
+      default: fail-closed
+    rox_central_endpoint:
+      title: RHACS Central Endpoint
+      type: string
+      description: Reader's existing RHACS Central instance (BYO prerequisite)
+    rox_api_token_secret_name:
+      title: RHACS API Token Secret Name
+      type: string
+      default: rox-api-token
+      description: Name of a pre-existing Secret in the target namespace (never collected as raw input)
+```
+
+`rox_central_endpoint`/`rox_api_token_secret_name` are only meaningful when `enable_vuln_scan` is true; `rhtas_rekor_url`/`rhtas_tuf_mirror_url`/`cosign_certificate_oidc_issuer`/`cosign_certificate_identity` only when `enable_policy_gate` is true. None of the Policy Gate's four values are Secret references — they're routes/identity strings, not credentials, same treatment as existing params like `cluster_id`/`argocd_namespace`.
+
+## Prerequisites and narrative structure
+
+With every pillar decided, the dependency order is:
+
+1. **Baseline (today, zero new infra)**: the existing golden-path pipeline, unchanged — a reader can disable `enable_policy_gate` and `enable_vuln_scan` entirely and get exactly what the two prior articles already built.
+2. **RHTAS + Tekton Chains (foundational BYO prerequisite, cluster-level, no toggle)**: install the RHTAS operator, configure Tekton Chains for keyless signing pointed at RHTAS's Fulcio/Rekor/TUF routes, with `artifacts.taskrun.storage: oci,tekton` so attestations reach the registry (ADR-0001, ADR-0003, ADR-0004). Nothing in the generated pipeline needs to change for this — it's a one-time, per-cluster setup a reader does before scaffolding.
+3. **SBOM (`enable_sbom`, needs nothing beyond step 2)**: once Chains is configured, `generate-sbom` + `cosign-attest-sbom` need no additional BYO instance — just the pipeline's own keyless identity, already established in step 2.
+4. **Policy Gate (`enable_policy_gate`, needs step 2 + its own params)**: validates what Chains (provenance) and SBOM generation (step 3, if also enabled) produced, against a policy pinned to upstream `conforma/policy`/`conforma/config` (ADR-0005). Requires the reader to supply the four Policy Gate parameters above.
+5. **RHACS Vulnerability Gate (`enable_vuln_scan`, fully independent BYO instance)**: the only pillar that doesn't depend on RHTAS/Chains at all — it's an independent re-scan of the built image via a reader-supplied RHACS Central instance with its own registry integration and build-time severity policy configured (ADR-0006).
+
+This ordering — foundational signing infra first, then increasingly optional/independent additions — is the natural shape for a follow-up article: readers without any of this infra still get the existing golden path (step 1); each subsequent step is an incremental, separately-toggleable addition with its own BYO-prerequisite checklist, rather than an all-or-nothing adoption.
