@@ -40,6 +40,8 @@ Tekton Chains signs/attests asynchronously in reaction to TaskRun completion —
 
 Full field reference and RHTAS route lookup: [Tekton Chains wiring research](https://github.com/rishabhsvats/devspaces-pipeline-examples-rhdh/blob/research/tekton-chains-wiring/docs/research/tekton-chains-wiring.md).
 
+**Note on divergence from Red Hat's own TSSC sample pipelines:** `docker-build-tssc` and `gitops-pull-request-tssc` (the real reference pipelines this spec was compared against — see [#12](https://github.com/rishabhsvats/devspaces-pipeline-examples-rhdh/issues/12)) both verify against a static cosign key pair rather than keyless RHTAS signing. This spec keeps keyless-only, unchanged: [ADR-0001](./adr/0001-keyless-signing-via-rhtas.md)'s reasoning (no key rotation/distribution burden, more RHADS-aligned) holds regardless of what Red Hat's own sample does — that sample is a less-strict reference, not evidence of a better pattern.
+
 ### Policy Gate stays in the same PipelineRun, with a bounded retry
 
 Because Chains' signing is async relative to the next task starting, the Policy Gate's `ec validate image --image <ref> --policy <policy-source>` invocation (a custom local taskSpec, not the packaged `verify-enterprise-contract` task — see [Conforma research](https://github.com/rishabhsvats/devspaces-pipeline-examples-rhdh/blob/research/conforma-wiring/docs/research/conforma-wiring.md)) retries with backoff for up to ~60s rather than requiring a second PipelineRun/Pipelines-as-Code trigger to sequence after Chains. See [ADR-0004](./adr/0004-policy-gate-same-pipelinerun-with-retry.md).
@@ -49,6 +51,10 @@ Because Chains' signing is async relative to the next task starting, the Policy 
 - SBOM generation mechanism & format — [#9](https://github.com/rishabhsvats/devspaces-pipeline-examples-rhdh/issues/9)
 - `catalog-info.yaml` supply-chain visibility — [#10](https://github.com/rishabhsvats/devspaces-pipeline-examples-rhdh/issues/10)
 - `template.yaml` per-pillar toggles & Secret-name parameters — [#11](https://github.com/rishabhsvats/devspaces-pipeline-examples-rhdh/issues/11)
+
+### Considered and rejected: a second, GitOps-repo-side Policy Gate
+
+Red Hat's own `gitops-pull-request-tssc` reference pipeline runs a *second* Conforma check (`verify-gitops-conforma`) as a gate on pull requests to the separate GitOps repo — i.e. a two-repo promotion-gate pattern, where the app-repo build pipeline's gate is backed up by an independent gate on the repo ArgoCD actually syncs from. This spec deliberately keeps the single in-pipeline Policy Gate above and does not add a GitOps-repo pipeline: this template scaffolds and owns the *app* repo only, and defining a pipeline (plus its Pipelines-as-Code wiring and branch protection) for a GitOps repo this template never creates is new scope no research ticket has investigated. See [#12](https://github.com/rishabhsvats/devspaces-pipeline-examples-rhdh/issues/12) for the full comparison.
 
 ## Conforma policy bundle (content & hosting)
 
